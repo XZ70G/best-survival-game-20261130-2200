@@ -1,5 +1,3 @@
-// Ember Isle main: the game state, the loop, the clock that turns day
-// into night, the camera, the weather, and the win and lose conditions.
 
 import {
   DAY_END,
@@ -14,8 +12,11 @@ import {
 } from './config.js';
 import { clamp, distance, mulberry32, randRange } from './random.js';
 import { SPAWN_X, SPAWN_Y, generateWorld, nearestResource, regrowBushes } from './world.js';
-import { attackWithSpear, craftItem, createPlayer, eatBerry, gatherTarget, movePlayer, updatePlayerStats } from './player.js';
-import { nearestWolfDistance, spawnNightWolves, updateWolves } from './wolves.js';
+import {
+  attackEquippedWeapon, confirmGhost, createPlayer, cycleSkin, cycleWeapon, eatBerry, gatherTarget, grantXp, movePlayer, selectWorkshopSlot, updatePlayerStats,
+} from './player.js';
+import { nearestWolfDistance, spawnDayWildlife, spawnDuskScouts, spawnNightWave, updateProjectiles, updateStructures, updateWolves } from './wolves.js';
+import { BUILDINGS, WEAPON_FEEL } from './content.js';
 import { createSoundBank } from './audio.js';
 import { attachInput } from './input.js';
 import { buildGroundCanvas, renderFrame } from './render.js';
@@ -37,7 +38,18 @@ const game = {
   boat: null,
   floatTexts: [],
   toasts: [],
-  score: { gathered: 0, built: 0, wolvesDriven: 0, total: 0 },
+  projectiles: [],
+  enemyProjectiles: [],
+  particles: [],
+  hitFlashes: [],
+  beams: [],
+  buildGhost: null,
+  hitStop: 0,
+  shake: null,
+  levelFlash: 0,
+  feelTable: WEAPON_FEEL,
+  buildingsDef: BUILDINGS,
+  score: { gathered: 0, built: 0, wolvesDriven: 0, fused: 0, total: 0 },
   mode: 'title',
   day: 1,
   clock: 0,
@@ -52,13 +64,17 @@ const game = {
   fireflies: [],
   input: null,
   sounds: createSoundBank(),
-  ui: { craftButtons: [] },
+  ui: { craftButtons: [], workshopTabs: [], workshopSlots: [], skinBadge: null, weaponSlot: null, tab: 'survival' },
   nearestTarget: null,
   nearestWolf: Infinity,
   goal: '',
   muted: false,
   nightSpawned: false,
   boatSpawned: false,
+  duskSpawned: false,
+  dayWildlifeSpawned: false,
+  waveA: false,
+  waveB: false,
 };
 
 game.toast = (text) => {
@@ -97,7 +113,7 @@ function computeGoal() {
   const hasShelter = game.structures.some((s) => s.type === 'shelter');
   if (!hasFire) return 'Goal: build a campfire before dark — press 1 (5 wood, 3 stone)';
   if (!hasShelter) return 'Goal: build a shelter — press 2 (8 wood, 4 fiber)';
-  if (game.player.inv.spear < 1) return 'Goal: craft a spear to fight wolves — press 4';
+  if (game.player.weapons.length < 1) return 'Goal: craft a weapon to fight back — press 4 (Flint Spear)';
   if (game.day < RESCUE_DAY) return `Goal: survive until dawn of Day ${RESCUE_DAY} — the boat is coming`;
   return 'Goal: reach the rescue boat on the shore!';
 }
@@ -111,7 +127,16 @@ function initGame(seed) {
   game.boat = null;
   game.floatTexts = [];
   game.toasts = [];
-  game.score = { gathered: 0, built: 0, wolvesDriven: 0, total: 0 };
+  game.projectiles = [];
+  game.enemyProjectiles = [];
+  game.particles = [];
+  game.hitFlashes = [];
+  game.beams = [];
+  game.buildGhost = null;
+  game.hitStop = 0;
+  game.shake = null;
+  game.levelFlash = 0;
+  game.score = { gathered: 0, built: 0, wolvesDriven: 0, fused: 0, total: 0 };
   game.day = 1;
   game.clock = 6;
   game.phase = 'day';
@@ -121,6 +146,11 @@ function initGame(seed) {
   game.zoom = 1;
   game.nightSpawned = false;
   game.boatSpawned = false;
+  game.duskSpawned = false;
+  game.dayWildlifeSpawned = false;
+  game.waveA = false;
+  game.waveB = false;
+  game.ui.tab = 'survival';
   game.weather = { rain: 0, rainTarget: 0, rainTimer: 26, drops: [], clouds: [] };
   const rng = mulberry32(seed + 5);
   for (let i = 0; i < 4; i++) {
@@ -171,16 +201,57 @@ const actions = {
     game.mode = 'playing';
   },
   gather() {
+    if (game.buildGhost) {
+      confirmGhost(game);
+      return;
+    }
     gatherTarget(game);
   },
   eat() {
     eatBerry(game);
   },
   craft(kind) {
-    craftItem(game, kind);
+    selectWorkshopSlot(game, ['campfire', 'shelter', 'torch', 'spear'].indexOf(kind));
+  },
+  slot(index) {
+    selectWorkshopSlot(game, index);
+  },
+  cycleTab() {
+    const tabs = ['survival', 'build', 'arms', 'forge'];
+    const i = tabs.indexOf(game.ui.tab || 'survival');
+    game.ui.tab = tabs[(i + 1) % tabs.length];
+    game.sounds.click();
+  },
+  setTab(tab) {
+    game.ui.tab = tab;
+    game.sounds.click();
+  },
+  buildTab() {
+    if (game.buildGhost) {
+      game.buildGhost = null;
+      return;
+    }
+    game.ui.tab = 'build';
+    game.sounds.click();
+  },
+  cycleWeapon(dir) {
+    cycleWeapon(game, dir);
+  },
+  cycleSkin() {
+    cycleSkin(game);
+  },
+  cancelGhost() {
+    game.buildGhost = null;
+  },
+  confirmGhost() {
+    confirmGhost(game);
   },
   attack() {
-    attackWithSpear(game);
+    if (game.buildGhost) {
+      confirmGhost(game);
+      return;
+    }
+    attackEquippedWeapon(game);
   },
   toggleTorch() {
     const p = game.player;
@@ -233,15 +304,23 @@ function updateWeather(dt) {
 
 function update(dt) {
   game.time += dt;
+  if (game.hitStop > 0) game.hitStop -= dt;
+  if (game.levelFlash > 0) game.levelFlash -= dt;
+  if (game.shake && game.shake.t > 0) game.shake.t -= dt;
   if (game.mode !== 'playing') return;
 
-  if (!game.frozen) {
+  if (!game.frozen && game.hitStop <= 0) {
     const prevPhase = game.phase;
+    const prevClock = game.clock;
     game.clock += dt;
     if (game.clock >= DAY_LENGTH) {
       game.clock -= DAY_LENGTH;
       game.day += 1;
       game.nightSpawned = false;
+      game.duskSpawned = false;
+      game.dayWildlifeSpawned = false;
+      game.waveA = false;
+      game.waveB = false;
       game.sounds.dawnChime();
       if (game.day === RESCUE_DAY && !game.boatSpawned) {
         game.boatSpawned = true;
@@ -251,19 +330,36 @@ function update(dt) {
       } else {
         game.toast(`Day ${game.day}. The island is quiet — for now.`);
       }
+      grantXpDaybreak(game);
     }
     game.phase = computePhase();
     game.phaseLabel = computePhaseLabel();
     game.darkness = computeDarkness();
-    if (game.phase === 'night' && prevPhase !== 'night' && !game.nightSpawned) {
-      game.nightSpawned = true;
+    if (game.day >= 2 && !game.dayWildlifeSpawned && game.clock >= 25) {
+      game.dayWildlifeSpawned = true;
+      spawnDayWildlife(game);
+    }
+    if (!game.duskSpawned && game.clock >= 98 && game.phase === 'dusk') {
+      game.duskSpawned = true;
+      spawnDuskScouts(game);
+    }
+    if (game.phase === 'night' && prevPhase !== 'night') {
       game.sounds.nightSting();
-      spawnNightWolves(game, Math.min(2 + game.day, 6));
+    }
+    if (!game.waveA && game.clock >= 105 && game.phase === 'night') {
+      game.waveA = true;
+      spawnNightWave(game, 'A');
+    }
+    if (!game.waveB && game.clock >= 126 && game.phase === 'night') {
+      game.waveB = true;
+      spawnNightWave(game, 'B');
     }
     regrowBushes(game.world, dt);
     movePlayer(game, dt);
     updatePlayerStats(game, dt);
     updateWolves(game, dt);
+    updateProjectiles(game, dt);
+    updateStructures(game, dt);
     updateWeather(dt);
     if (game.boat && distance(game.player.x, game.player.y, game.boat.x, game.boat.y) < 56) {
       game.mode = 'rescued';
@@ -278,31 +374,39 @@ function update(dt) {
     game.nearestTarget.label = labels[game.nearestTarget.kind] || 'Gather';
   }
   game.nearestWolf = nearestWolfDistance(game);
-  game.score.total = game.day * 100 + game.score.gathered * 5 + game.score.built * 40 + game.score.wolvesDriven * 25;
+  game.score.total = game.day * 100 + game.score.gathered * 5 + game.score.built * 40 + game.score.wolvesDriven * 25 + game.score.fused * 50;
   game.goal = computeGoal();
 
-  // With a zoomed camera the visible world is smaller, so the clamp uses
-  // the zoomed view size; at zoom 1 this is the old behaviour exactly.
   const zoom = game.zoom || 1;
   const ew = game.view.w / zoom;
   const eh = game.view.h / zoom;
-  const tx = game.player.x - ew / 2;
-  const ty = game.player.y - eh / 2;
-  game.camera.x = clamp(tx, 0, WORLD_WIDTH - ew);
-  game.camera.y = clamp(ty, 0, WORLD_HEIGHT - eh);
-  if (ew >= WORLD_WIDTH) game.camera.x = (WORLD_WIDTH - ew) / 2;
-  if (eh >= WORLD_HEIGHT) game.camera.y = (WORLD_HEIGHT - eh) / 2;
+  const cx = game.view.w / 2;
+  const cy = game.view.h / 2;
+  const tx = game.player.x - cx;
+  const ty = game.player.y - cy;
+  game.camera.x = clamp(tx, ew / 2 - cx, WORLD_WIDTH - cx - ew / 2);
+  game.camera.y = clamp(ty, eh / 2 - cy, WORLD_HEIGHT - cy - eh / 2);
 
-  // A staged shot freezes the clock, but its floating numbers and toasts
-  // are the moment itself: hold them for the camera instead of letting
-  // them decay before the screenshot. Live play is never frozen, so the
-  // live game is unchanged.
   if (!game.frozen) {
     for (const f of game.floatTexts) f.life -= dt;
     game.floatTexts = game.floatTexts.filter((f) => f.life > 0);
     for (const t of game.toasts) t.life -= dt;
     game.toasts = game.toasts.filter((t) => t.life > 0);
+    for (const pt of game.particles) {
+      pt.life -= dt;
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+    }
+    game.particles = game.particles.filter((pt) => pt.life > 0);
+    for (const hf of game.hitFlashes) hf.life -= dt;
+    game.hitFlashes = game.hitFlashes.filter((hf) => hf.life > 0);
+    for (const b of game.beams) b.life -= dt;
+    game.beams = game.beams.filter((b) => b.life > 0);
   }
+}
+
+function grantXpDaybreak(game) {
+  grantXp(game, 30, game.player.x, game.player.y - 34);
 }
 
 let last = performance.now();
@@ -322,6 +426,11 @@ function frame(now) {
       phase: game.phase,
       health: Math.round(game.player.health),
       hunger: Math.round(game.player.hunger),
+      level: game.player.level,
+      xp: game.player.xp,
+      skin: game.player.skinId,
+      weapon: game.player.weapons[game.player.equippedIndex] ? game.player.weapons[game.player.equippedIndex].id : null,
+      weapons: game.player.weapons.length,
       inv: game.player.inv,
       wolves: game.wolves.length,
       structures: game.structures.length,

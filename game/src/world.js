@@ -1,5 +1,3 @@
-// Ember Isle world: the island itself. It places every tree, rock, bush and
-// tuft once from a seed, and answers where land is and what can be gathered.
 
 import {
   BEACH_WIDTH,
@@ -117,8 +115,8 @@ export function resourceLabel(kind) {
 }
 
 export function resourceYield(kind) {
-  if (kind === 'tree') return { item: 'wood', amount: 1 };
-  if (kind === 'rock') return { item: 'stone', amount: 1 };
+  if (kind === 'tree') return { item: 'wood', amount: 2 };
+  if (kind === 'rock') return { item: 'stone', amount: 2 };
   if (kind === 'bush') return { item: 'berry', amount: 3 };
   if (kind === 'grass') return { item: 'fiber', amount: 2 };
   return { item: 'wood', amount: 2 };
@@ -139,28 +137,75 @@ export function nearestResource(world, x, y, range) {
   return best;
 }
 
-export function solidAt(world, structures, x, y, radius) {
+export function solidAt(world, structures, x, y, radius, isMonster = false) {
   for (const r of world.resources) {
     if (r.hits <= 0) continue;
     if (r.kind !== 'tree' && r.kind !== 'rock') continue;
     if (distance(x, y, r.x, r.y) < r.r + radius) return r;
   }
   for (const s of structures) {
-    if (distance(x, y, s.x, s.y) < 26 + radius) return s;
+    const col = s.col || { player: 26, monster: 26 };
+    const sr = isMonster ? col.monster : col.player;
+    if (distance(x, y, s.x, s.y) < sr + radius) return s;
   }
   return null;
 }
 
+export function isShore(x, y) {
+  if (isBeach(x, y)) return true;
+  if (!isLand(x, y)) return false;
+  const dx = (x - ISLAND_CX) / ISLAND_RX;
+  const dy = (y - ISLAND_CY) / ISLAND_RY;
+  return dx * dx + dy * dy > 0.72;
+}
+
+export function canPlaceBuilding(game, type, x, y) {
+  const def = game.buildingsDef[type];
+  if (!def) return { ok: false, reason: 'Unknown structure.' };
+  if (game.player.level < def.lv) return { ok: false, reason: `Needs Lv ${def.lv}.` };
+  const inv = game.player.inv;
+  if (inv.wood < def.cost.w || inv.stone < def.cost.s || inv.fiber < def.cost.f) {
+    return { ok: false, reason: `Needs ${def.cost.w} wood, ${def.cost.s} stone, ${def.cost.f} fiber.` };
+  }
+  if (def.terrain === 'shore' ? !isShore(x, y) : !isLand(x, y)) {
+    return { ok: false, reason: def.terrain === 'shore' ? 'Fish traps go on the shore.' : 'Needs open land.' };
+  }
+  if (def.max) {
+    const count = game.structures.filter((s) => s.type === type).length;
+    if (count >= def.max) return { ok: false, reason: `Only ${def.max} ${def.name}s.` };
+  }
+  for (const r of game.world.resources) {
+    if (r.hits <= 0) continue;
+    if ((r.kind === 'tree' || r.kind === 'rock') && distance(x, y, r.x, r.y) < r.r + 14) {
+      return { ok: false, reason: 'Too close to a tree or rock.' };
+    }
+  }
+  for (const s of game.structures) {
+    if (distance(x, y, s.x, s.y) < def.spacing) return { ok: false, reason: 'Too close to another build.' };
+  }
+  return { ok: true };
+}
+
 export function regrowBushes(world, dt) {
   for (const r of world.resources) {
-    if (r.kind !== 'bush' || r.berries > 0) continue;
-    r.regrow -= dt;
-    if (r.regrow <= 0) {
-      r.berries = 3;
-      r.hits = 1;
+    if (r.kind === 'bush') {
+      if (r.berries > 0) continue;
+      r.regrow -= dt;
+      if (r.regrow <= 0) {
+        r.berries = 3;
+        r.hits = 1;
+      }
+      continue;
+    }
+    if (r.hits <= 0 && r.maxHits > 0) {
+      if (r.regrow === undefined) r.regrow = 135;
+      r.regrow -= dt;
+      if (r.regrow <= 0) r.hits = r.maxHits;
     }
   }
 }
+
+export const regrowWorld = regrowBushes;
 
 export function randomShorePoint(rng) {
   const angle = randRange(rng, Math.PI * 0.15, Math.PI * 0.85);

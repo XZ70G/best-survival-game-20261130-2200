@@ -1,11 +1,9 @@
-// Ember Isle screenshot staging: deterministic scenes for the entry's
-// screenshots. A ?shot=day|night|craft|rescue URL freezes the clock and
-// sets up one readable moment, so every screenshot is a real render of
-// the game in a state a player can reach.
 
 import { LIGHT_SHELTER } from './config.js';
-import { attackWithSpear, gatherTarget } from './player.js';
+import { BUILDINGS } from './content.js';
+import { gatherTarget } from './player.js';
 import { distance } from './random.js';
+import { createMonster } from './wolves.js';
 
 function nearestOfKind(game, kind, x, y) {
   let best = null;
@@ -29,58 +27,60 @@ function freezeClock(game) {
   game.frozen = true;
 }
 
-// Remove resources crowding a spot, so built structures (and the
-// castaway, in the rescue shot) are never half-buried in a bush or tree.
 function clearAround(game, x, y, r) {
   game.world.resources = game.world.resources.filter((res) => distance(x, y, res.x, res.y) > r);
 }
 
+function addStructure(game, type, x, y, extra) {
+  const def = BUILDINGS[type];
+  const s = { type, x, y, hp: def.hp, maxHp: def.hp, builtAt: 10, stored: 0, ...(extra || {}) };
+  game.structures.push(s);
+  clearAround(game, x, y, 100);
+  return s;
+}
+
+function addMonster(game, kind, x, y, overrides) {
+  const m = createMonster(kind, x, y, game.player.level);
+  Object.assign(m, overrides || {});
+  game.wolves.push(m);
+  return m;
+}
+
+function addFloat(game, text, x, y, color) {
+  game.floatTexts.push({ text, x, y, life: 1.1, maxLife: 1.2, color: color || '#ffffff', kind: 'pop' });
+}
+
 function stageDay(game) {
-  // The cover, restaged at late dusk: a darker wash, the campfire glow
-  // starting, one wolf with glowing eyes at the edge of the light, and the
-  // castaway mid-chop beside the fire. The camera zooms 1.3x so the
-  // sprites read at contact-sheet size.
   game.day = 1;
   game.clock = 102;
   game.phase = 'dusk';
   game.phaseLabel = 'Dusk — night is coming';
   game.darkness = 0.57;
-  // Near the south shore, so the cover frame shows beach and water.
   const px = 1020;
   const py = 1480;
   game.player.x = px;
   game.player.y = py;
-  game.structures.push({ type: 'campfire', x: px - 130, y: py - 80, builtAt: 10 });
-  clearAround(game, px - 130, py - 80, 100);
-  // A berry bush right beside the castaway, so the gather prompt is visible.
+  game.player.skinId = 'drifter';
+  game.player.unlockedSkins = ['drifter'];
+  addStructure(game, 'campfire', px - 130, py - 80);
+  addStructure(game, 'torchPost', px - 60, py - 30);
+  addStructure(game, 'fishTrap', px + 90, py + 175);
   const bush = nearestOfKind(game, 'bush', px, py);
   if (bush) { bush.x = px + 65; bush.y = py + 15; }
-  // A tree one chop from falling, closer than the bush so the real gather
-  // below takes the tree and the prompt then falls to the bush.
   const tree = nearestOfKind(game, 'tree', px, py);
   if (tree) { tree.x = px - 35; tree.y = py - 45; tree.hits = 1; }
-  // One wolf at the edge of the firelight, close enough to trip the
-  // "Something is close..." warning.
-  game.wolves.push({
-    x: 965,
-    y: 1605,
-    hp: 2,
-    state: 'hunt',
-    attackCooldown: 0,
-    phase: 1,
-    fade: 1,
-    howled: true,
-    flash: 0,
-  });
-  // A real gather: the castaway chops the tree, mid-swing, and the game's
-  // own "+1 wood" pickup pop floats above it.
+  addMonster(game, 'wolf', 965, 1605, { state: 'hunt', howled: true, phase: 1 });
+  addMonster(game, 'bat', 880, 1500, { state: 'hunt', howled: true, phase: 2 });
   setInventory(game, { wood: 5, stone: 4, berry: 5, fiber: 3 });
   gatherTarget(game);
+  game.toasts = [];
   setInventory(game, { wood: 6, stone: 4, berry: 5, fiber: 3 });
   game.player.health = 100;
   game.player.hunger = 86;
   game.score.gathered = 18;
   game.score.built = 1;
+  game.player.torchLit = true;
+  game.ui.tab = 'survival';
   game.zoom = 1.3;
   freezeClock(game);
 }
@@ -96,32 +96,36 @@ function stageNight(game) {
   game.player.x = px;
   game.player.y = py;
   game.player.facing = Math.PI / 4;
-  setInventory(game, { wood: 9, stone: 6, berry: 4, fiber: 5, torch: 1, spear: 1 });
+  game.player.level = 3;
+  game.player.xp = 420;
+  game.player.skinId = 'wolfbane';
+  game.player.unlockedSkins = ['drifter', 'stalker', 'wolfbane'];
+  game.player.weapons = [
+    { id: 'spear', upgraded: true, upgrade: 'A' },
+    { id: 'bow', upgraded: false, upgrade: null },
+  ];
+  game.player.equippedIndex = 0;
+  setInventory(game, { wood: 9, stone: 6, berry: 4, fiber: 5, torch: 1, spear: 0 });
   game.player.torchLit = true;
-  game.structures.push({ type: 'campfire', x: px + 90, y: py - 70, builtAt: 60 });
-  game.structures.push({ type: 'shelter', x: px - 150, y: py + 40, builtAt: 70 });
-  for (const s of game.structures) clearAround(game, s.x, s.y, 100);
-  // Mid-swing at the nearest wolf: the spear arc is part of the frame.
+  addStructure(game, 'campfire', px + 90, py - 70);
+  addStructure(game, 'shelter', px - 150, py + 40);
+  addStructure(game, 'torchPost', px + 40, py + 20);
   game.player.swing = 0.25;
   game.player.swingKind = 'spear';
-  const angles = [Math.PI * 0.15, Math.PI * 0.5, Math.PI * 0.85];
-  angles.forEach((a, i) => {
-    game.wolves.push({
-      x: px + Math.cos(a) * (240 + i * 40),
-      y: py + Math.sin(a) * (240 + i * 40),
-      hp: 2,
-      state: 'hunt',
-      attackCooldown: 0,
-      phase: i * 1.7,
-      fade: 1,
-      howled: true,
-      flash: 0,
-    });
-  });
+  const wolf = addMonster(game, 'wolf', px + 190, py + 160, { state: 'hunt', howled: true, phase: 1, flash: 0.06 });
+  wolf.hp = 8;
+  const boar = addMonster(game, 'boar', px + 250, py + 170, { state: 'hunt', howled: true, phase: 2 });
+  boar.chargeState = 'tele';
+  boar.chargeDir = Math.atan2(py - boar.y, px - boar.x);
+  addMonster(game, 'lurker', px, py + 270, { state: 'hunt', howled: true, phase: 3, cloaked: false });
+  addMonster(game, 'bat', px + 220, py - 180, { state: 'hunt', howled: true, phase: 4 });
+  game.enemyProjectiles.push({ x: px - 20, y: py + 300, vx: 0, vy: -180, kind: 'acid', friendly: false, life: 2, maxLife: 2, r: 5 });
+  addFloat(game, '-1', wolf.x, wolf.y - 40, '#ffb3b3');
   game.player.health = 78;
   game.player.hunger = 62;
   game.score.gathered = 24;
   game.score.built = 2;
+  game.ui.tab = 'arms';
   freezeClock(game);
 }
 
@@ -130,44 +134,47 @@ function stageCraft(game) {
   game.clock = 101;
   game.phase = 'dusk';
   game.phaseLabel = 'Dusk';
-  game.darkness = 0.45;
+  game.darkness = 0.16;
   const px = 1228;
   const py = 1076;
   game.player.x = px;
   game.player.y = py;
-  setInventory(game, { wood: 9, stone: 6, berry: 8, fiber: 5, torch: 1, spear: 1 });
-  game.structures.push({ type: 'campfire', x: px + 62, y: py - 86, builtAt: 40 });
-  game.structures.push({ type: 'shelter', x: px - 168, y: py - 126, builtAt: 80 });
-  for (const s of game.structures) clearAround(game, s.x, s.y, 100);
-  // A wolf pacing at the shelter's ring edge — and a real spear hit lands
-  // on it: the wolf is placed 26px inside the ring along the knockback
-  // line, so the game's own knockback puts it exactly on the ring, white
-  // hit flash up and a "-1" floating above it.
-  const shelter = game.structures.find((s) => s.type === 'shelter');
+  game.player.level = 3;
+  game.player.xp = 440;
+  game.player.skinId = 'warden';
+  game.player.unlockedSkins = ['drifter', 'stalker', 'warden'];
+  game.player.weapons = [
+    { id: 'spear', upgraded: true, upgrade: 'B' },
+    { id: 'chakram', upgraded: false, upgrade: null },
+  ];
+  game.player.equippedIndex = 1;
+  setInventory(game, { wood: 9, stone: 6, berry: 8, fiber: 5, torch: 1, spear: 0 });
+  addStructure(game, 'campfire', px + 62, py - 86);
+  const shelter = addStructure(game, 'shelter', px - 168, py - 126);
+  addStructure(game, 'spikeWall', px - 48, py + 54);
+  addStructure(game, 'spikeWall', px + 32, py + 84);
+  addStructure(game, 'spikeWall', px + 112, py + 54);
+  addStructure(game, 'dryingRack', px + 132, py - 96, { stored: 2 });
+  addStructure(game, 'torchPost', px + 12, py - 56);
+  addStructure(game, 'watchtower', px + 192, py - 96);
   const dirX = (px - shelter.x) / distance(px, py, shelter.x, shelter.y);
   const dirY = (py - shelter.y) / distance(px, py, shelter.x, shelter.y);
   const ringX = shelter.x + dirX * LIGHT_SHELTER;
   const ringY = shelter.y + dirY * LIGHT_SHELTER;
-  const wolfX = ringX + dirX * 26;
-  const wolfY = ringY + dirY * 26;
-  game.wolves.push({
-    x: wolfX,
-    y: wolfY,
-    hp: 2,
-    state: 'hunt',
-    attackCooldown: 0,
-    phase: 1,
-    fade: 1,
-    howled: true,
-    flash: 0,
-  });
-  game.player.facing = Math.atan2(wolfY - py, wolfX - px);
-  attackWithSpear(game);
+  addMonster(game, 'wolf', ringX, ringY, { state: 'hunt', howled: true, phase: 1, flash: 0.06 });
+  const crab = addMonster(game, 'crab', px + 242, py + 24, { state: 'hunt', howled: true, phase: 2, flash: 0.06 });
+  game.projectiles.push({ x: px + 190, y: py - 10, vx: 120, vy: -30, kind: 'chakram', friendly: true, life: 2, maxLife: 2, r: 11, color: '#ffd76a' });
+  addFloat(game, '-16', crab.x, crab.y - 40, '#ffb3b3');
+  game.player.swing = 0.25;
+  game.player.swingKind = 'chakram';
+  game.player.facing = Math.atan2(crab.y - py, crab.x - px);
   game.player.health = 92;
   game.player.hunger = 74;
   game.score.gathered = 41;
   game.score.built = 2;
-  game.toast('Shelter raised. Wolves will not enter its ring.');
+  game.score.wolvesDriven = 2;
+  game.toast('Cyclone Chakram spins true!');
+  game.ui.tab = 'build';
   freezeClock(game);
 }
 
@@ -182,30 +189,34 @@ function stageRescue(game) {
   game.player.x = px;
   game.player.y = py;
   game.player.facing = Math.PI / 2;
-  setInventory(game, { wood: 4, stone: 2, berry: 6, fiber: 2, torch: 1, spear: 1 });
-  game.structures.push({ type: 'campfire', x: px - 160, y: py - 120, builtAt: 40 });
-  game.structures.push({ type: 'shelter', x: px + 140, y: py - 140, builtAt: 80 });
-  for (const s of game.structures) clearAround(game, s.x, s.y, 100);
-  // Keep the castaway clear of gatherables: no prompt pill in the climax.
+  game.player.level = 4;
+  game.player.xp = 760;
+  game.player.skinId = 'sovereign';
+  game.player.unlockedSkins = ['drifter', 'stalker', 'warden', 'wolfbane', 'corsair', 'sovereign'];
+  game.player.weapons = [
+    { id: 'spear', upgraded: false, upgrade: null },
+    { id: 'whip', upgraded: false, upgrade: null },
+  ];
+  game.player.equippedIndex = 0;
+  setInventory(game, { wood: 4, stone: 3, berry: 6, fiber: 2, torch: 1, spear: 0 });
+  addStructure(game, 'campfire', px - 120, py - 40);
+  addStructure(game, 'shelter', px + 140, py - 140);
+  addStructure(game, 'torchPost', px - 60, py - 60);
+  addStructure(game, 'watchtower', px + 220, py - 200);
   clearAround(game, px, py, 90);
-  game.boat = { x: 1200, y: 1620 };
-  game.wolves.push({
-    x: 1520,
-    y: 1060,
-    hp: 2,
-    state: 'flee',
-    attackCooldown: 0,
-    phase: 1,
-    fade: 1,
-    howled: true,
-    flash: 0,
-  });
+  game.boat = { x: 1200, y: 1620, arrived: true };
+  const alpha = addMonster(game, 'alpha', px + 320, py - 320, { state: 'flee', howled: true, phase: 1, fade: 0.85 });
+  alpha.hp = 120;
+  addMonster(game, 'wolf', px + 360, py + 40, { state: 'flee', howled: true, phase: 2 });
+  game.player.swing = 0.25;
+  game.player.swingKind = 'spear';
   game.player.health = 88;
   game.player.hunger = 70;
   game.score.gathered = 63;
   game.score.built = 2;
   game.score.wolvesDriven = 3;
   game.toast('A rescue boat! Reach the shore!');
+  game.ui.tab = 'forge';
   freezeClock(game);
 }
 
@@ -219,8 +230,14 @@ export function stageShot(game, name) {
   game.boat = null;
   game.floatTexts = [];
   game.toasts = [];
+  game.projectiles = [];
+  game.enemyProjectiles = [];
+  game.particles = [];
+  game.hitFlashes = [];
+  game.beams = [];
+  game.buildGhost = null;
   game.zoom = 1;
-  game.score = { gathered: 0, built: 0, wolvesDriven: 0, total: 0 };
+  game.score = { gathered: 0, built: 0, wolvesDriven: 0, fused: 0, total: 0 };
   stage(game);
   game.score.total = game.day * 100 + game.score.gathered * 5 + game.score.wolvesDriven * 25;
   game.camera.x = game.player.x - game.view.w / 2;

@@ -1,5 +1,3 @@
-// Ember Isle random helpers: one seeded generator, so the island is the
-// same every run and a screenshot setup can be repeated exactly.
 
 export function mulberry32(seed) {
   let a = seed >>> 0;

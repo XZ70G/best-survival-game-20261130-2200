@@ -1,5 +1,5 @@
-// Ember Isle sounds: every sound is synthesized with WebAudio at run time.
-// No audio files ship with the game, so there is nothing to download.
+
+import { WEAPON_FEEL } from './content.js';
 
 export function createSoundBank() {
   let ctx = null;
@@ -37,7 +37,7 @@ export function createSoundBank() {
     osc.stop(t0 + dur + 0.05);
   }
 
-  function noise(dur, vol, filterFreq, delay) {
+  function noise(dur, vol, filterFreq, delay, filterType) {
     if (muted || !ensure()) return;
     const t0 = ctx.currentTime + (delay || 0);
     const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
@@ -47,7 +47,7 @@ export function createSoundBank() {
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
+    filter.type = filterType || 'lowpass';
     filter.frequency.value = filterFreq || 1200;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(vol || 0.25, t0);
@@ -56,6 +56,18 @@ export function createSoundBank() {
     filter.connect(gain);
     gain.connect(master);
     src.start(t0);
+  }
+
+  function playStep(step) {
+    if (step[0] === 't') tone(step[2], step[4], step[1], step[5], step[3], step[6] || 0);
+    else noise(step[1], step[2], step[4], step[5] || 0, step[3]);
+  }
+
+  function synthWeapon(kind, phase) {
+    const entry = WEAPON_FEEL[kind];
+    if (!entry) return;
+    const steps = phase === 'hit' ? entry[8] : entry[7];
+    for (const step of steps) playStep(step);
   }
 
   return {
@@ -119,6 +131,44 @@ export function createSoundBank() {
     },
     denied() {
       tone(160, 0.12, 'square', 0.14, 120);
+    },
+    weaponSwing(kind) {
+      synthWeapon(kind, 'swing');
+    },
+    weaponHit(kind) {
+      synthWeapon(kind, 'hit');
+    },
+    levelUp() {
+      tone(523, 0.28, 'triangle', 0.22);
+      tone(659, 0.28, 'triangle', 0.22, null, 0.08);
+      tone(784, 0.28, 'triangle', 0.22, null, 0.16);
+      tone(1175, 0.28, 'triangle', 0.22, null, 0.24);
+      tone(1568, 0.42, 'sine', 0.14, null, 0.28);
+    },
+    fuse() {
+      tone(220, 0.5, 'triangle', 0.22, 110);
+      tone(440, 0.4, 'triangle', 0.18, 880, 0.1);
+      tone(660, 0.5, 'triangle', 0.16, 1320, 0.2);
+      noise(0.3, 0.2, 900, 0, 'bandpass');
+    },
+    screech() {
+      tone(1650, 0.14, 'sine', 0.11, 920);
+    },
+    snort() {
+      tone(130, 0.18, 'sawtooth', 0.2, 75);
+      noise(0.16, 0.18, 450);
+    },
+    croak() {
+      tone(165, 0.08, 'square', 0.15, 240);
+      tone(240, 0.08, 'square', 0.15, 110, 0.08);
+    },
+    clack() {
+      tone(760, 0.06, 'triangle', 0.2, 290);
+      tone(760, 0.06, 'triangle', 0.18, 290, 0.08);
+    },
+    dreadHowl() {
+      tone(260, 0.5, 'sawtooth', 0.16, 440);
+      tone(440, 0.5, 'sawtooth', 0.14, 180, 0.45);
     },
   };
 }

@@ -1,5 +1,3 @@
-// Ember Isle tuning: every number the game balances on lives here, so a
-// balance change is one edit and the rest of the game just reads it.
 
 export const WORLD_WIDTH = 2400;
 export const WORLD_HEIGHT = 1800;
@@ -31,7 +29,6 @@ export const BERRY_HEAL = 5;
 
 export const WOLF_SPEED = 138;
 export const WOLF_DAMAGE = 12;
-export const WOLF_HEALTH = 2;
 export const WOLF_ATTACK_RANGE = 30;
 export const WOLF_ATTACK_COOLDOWN = 1.0;
 export const WOLF_WARN_RANGE = 320;
@@ -39,6 +36,8 @@ export const WOLF_WARN_RANGE = 320;
 export const LIGHT_FIRE = 235;
 export const LIGHT_TORCH = 155;
 export const LIGHT_SHELTER = 130;
+export const LIGHT_TORCH_POST = 165;
+export const LIGHT_WATCHTOWER = 195;
 export const LIGHT_PLAYER_NIGHT = 105;
 export const NIGHT_DARKNESS = 0.82;
 
