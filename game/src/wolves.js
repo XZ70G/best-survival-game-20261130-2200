@@ -15,6 +15,7 @@ export function createWolf(x, y) {
     phase: Math.random() * Math.PI * 2,
     fade: 1,
     howled: false,
+    flash: 0,
   };
 }
 
@@ -58,6 +59,7 @@ export function spawnNightWolves(game, count) {
 export function updateWolves(game, dt) {
   const p = game.player;
   for (const wolf of game.wolves) {
+    if (wolf.flash > 0) wolf.flash -= dt;
     if (wolf.state === 'dead') {
       wolf.fade -= dt * 1.4;
       continue;

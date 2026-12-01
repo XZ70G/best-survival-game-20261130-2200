@@ -3,6 +3,8 @@
 // sets up one readable moment, so every screenshot is a real render of
 // the game in a state a player can reach.
 
+import { LIGHT_SHELTER } from './config.js';
+import { attackWithSpear, gatherTarget } from './player.js';
 import { distance } from './random.js';
 
 function nearestOfKind(game, kind, x, y) {
@@ -34,26 +36,52 @@ function clearAround(game, x, y, r) {
 }
 
 function stageDay(game) {
+  // The cover, restaged at late dusk: a darker wash, the campfire glow
+  // starting, one wolf with glowing eyes at the edge of the light, and the
+  // castaway mid-chop beside the fire. The camera zooms 1.3x so the
+  // sprites read at contact-sheet size.
   game.day = 1;
-  game.clock = 34;
-  game.phase = 'day';
-  game.phaseLabel = 'Morning';
+  game.clock = 102;
+  game.phase = 'dusk';
+  game.phaseLabel = 'Dusk — night is coming';
+  game.darkness = 0.57;
   // Near the south shore, so the cover frame shows beach and water.
   const px = 1020;
   const py = 1480;
   game.player.x = px;
   game.player.y = py;
-  game.player.facing = Math.atan2(18, 46);
-  setInventory(game, { wood: 6, stone: 4, berry: 5, fiber: 3 });
   game.structures.push({ type: 'campfire', x: px - 130, y: py - 80, builtAt: 10 });
+  clearAround(game, px - 130, py - 80, 100);
   // A berry bush right beside the castaway, so the gather prompt is visible.
   const bush = nearestOfKind(game, 'bush', px, py);
-  if (bush) { bush.x = px + 46; bush.y = py + 18; }
-  clearAround(game, px - 130, py - 80, 100);
+  if (bush) { bush.x = px + 65; bush.y = py + 15; }
+  // A tree one chop from falling, closer than the bush so the real gather
+  // below takes the tree and the prompt then falls to the bush.
+  const tree = nearestOfKind(game, 'tree', px, py);
+  if (tree) { tree.x = px - 35; tree.y = py - 45; tree.hits = 1; }
+  // One wolf at the edge of the firelight, close enough to trip the
+  // "Something is close..." warning.
+  game.wolves.push({
+    x: 965,
+    y: 1605,
+    hp: 2,
+    state: 'hunt',
+    attackCooldown: 0,
+    phase: 1,
+    fade: 1,
+    howled: true,
+    flash: 0,
+  });
+  // A real gather: the castaway chops the tree, mid-swing, and the game's
+  // own "+1 wood" pickup pop floats above it.
+  setInventory(game, { wood: 5, stone: 4, berry: 5, fiber: 3 });
+  gatherTarget(game);
+  setInventory(game, { wood: 6, stone: 4, berry: 5, fiber: 3 });
   game.player.health = 100;
   game.player.hunger = 86;
   game.score.gathered = 18;
   game.score.built = 1;
+  game.zoom = 1.3;
   freezeClock(game);
 }
 
@@ -87,6 +115,7 @@ function stageNight(game) {
       phase: i * 1.7,
       fade: 1,
       howled: true,
+      flash: 0,
     });
   });
   game.player.health = 78;
@@ -98,19 +127,42 @@ function stageNight(game) {
 
 function stageCraft(game) {
   game.day = 2;
-  game.clock = 100;
+  game.clock = 101;
   game.phase = 'dusk';
   game.phaseLabel = 'Dusk';
-  game.darkness = 0.3;
-  const px = 1180;
-  const py = 1040;
+  game.darkness = 0.45;
+  const px = 1228;
+  const py = 1076;
   game.player.x = px;
   game.player.y = py;
-  game.player.facing = -Math.PI / 2;
   setInventory(game, { wood: 9, stone: 6, berry: 8, fiber: 5, torch: 1, spear: 1 });
-  game.structures.push({ type: 'campfire', x: px + 110, y: py - 50, builtAt: 40 });
-  game.structures.push({ type: 'shelter', x: px - 120, y: py - 90, builtAt: 80 });
+  game.structures.push({ type: 'campfire', x: px + 62, y: py - 86, builtAt: 40 });
+  game.structures.push({ type: 'shelter', x: px - 168, y: py - 126, builtAt: 80 });
   for (const s of game.structures) clearAround(game, s.x, s.y, 100);
+  // A wolf pacing at the shelter's ring edge — and a real spear hit lands
+  // on it: the wolf is placed 26px inside the ring along the knockback
+  // line, so the game's own knockback puts it exactly on the ring, white
+  // hit flash up and a "-1" floating above it.
+  const shelter = game.structures.find((s) => s.type === 'shelter');
+  const dirX = (px - shelter.x) / distance(px, py, shelter.x, shelter.y);
+  const dirY = (py - shelter.y) / distance(px, py, shelter.x, shelter.y);
+  const ringX = shelter.x + dirX * LIGHT_SHELTER;
+  const ringY = shelter.y + dirY * LIGHT_SHELTER;
+  const wolfX = ringX + dirX * 26;
+  const wolfY = ringY + dirY * 26;
+  game.wolves.push({
+    x: wolfX,
+    y: wolfY,
+    hp: 2,
+    state: 'hunt',
+    attackCooldown: 0,
+    phase: 1,
+    fade: 1,
+    howled: true,
+    flash: 0,
+  });
+  game.player.facing = Math.atan2(wolfY - py, wolfX - px);
+  attackWithSpear(game);
   game.player.health = 92;
   game.player.hunger = 74;
   game.score.gathered = 41;
@@ -146,6 +198,7 @@ function stageRescue(game) {
     phase: 1,
     fade: 1,
     howled: true,
+    flash: 0,
   });
   game.player.health = 88;
   game.player.hunger = 70;
@@ -166,6 +219,7 @@ export function stageShot(game, name) {
   game.boat = null;
   game.floatTexts = [];
   game.toasts = [];
+  game.zoom = 1;
   game.score = { gathered: 0, built: 0, wolvesDriven: 0, total: 0 };
   stage(game);
   game.score.total = game.day * 100 + game.score.gathered * 5 + game.score.wolvesDriven * 25;

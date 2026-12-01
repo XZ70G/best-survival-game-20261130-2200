@@ -208,14 +208,18 @@ export function attackWithSpear(game) {
     if (Math.abs(da) > ATTACK_ARC / 2) continue;
     hitAny = true;
     wolf.hp -= 1;
+    // A white hit flash plus a floating damage number: the hit must read
+    // at a glance, in live play as well as in a screenshot.
+    wolf.flash = 0.22;
     wolf.x += Math.cos(Math.atan2(wolf.y - p.y, wolf.x - p.x)) * 26;
     wolf.y += Math.sin(Math.atan2(wolf.y - p.y, wolf.x - p.x)) * 26;
     game.sounds.wolfHit();
-    addFloatText(game, wolf.x, wolf.y - 24, 'Hit!', '#ff9a8a');
+    addFloatText(game, wolf.x, wolf.y - 24, '-1', '#ff9a8a');
     if (wolf.hp <= 0) {
       wolf.state = 'dead';
       wolf.fade = 1;
       game.score.wolvesDriven += 1;
+      addFloatText(game, wolf.x, wolf.y - 44, '+1 driven off', '#ffd76a');
       game.toast('Wolf driven off!');
     }
   }

@@ -11,6 +11,16 @@ const FONT = "'Trebuchet MS', 'Segoe UI', Verdana, sans-serif";
 let lightCanvas = null;
 let lightCtx = null;
 
+// World point -> screen point. The cover shot zooms the camera 1.3x, so
+// anything drawn outside the world transform (light, prompt pill,
+// fireflies) must map through the zoom; at zoom 1 this is the identity.
+function toScreen(game, wx, wy) {
+  const zoom = game.zoom || 1;
+  const cx = game.view.w / 2;
+  const cy = game.view.h / 2;
+  return { x: cx + zoom * (wx - game.camera.x - cx), y: cy + zoom * (wy - game.camera.y - cy) };
+}
+
 export function buildGroundCanvas(world) {
   const canvas = document.createElement('canvas');
   canvas.width = 2400;
@@ -516,6 +526,21 @@ function drawWolf(c, game, w) {
   c.moveTo(-18, -2);
   c.quadraticCurveTo(-30, -8, -28, 2);
   c.stroke();
+  // White hit flash: the wolf whites out for a beat when the spear lands,
+  // so a hit reads even at contact-sheet size. The glowing eyes are drawn
+  // after it, so they shine through the flash.
+  if (w.flash > 0) {
+    c.save();
+    c.globalAlpha = Math.min(1, w.flash * 5);
+    c.fillStyle = '#ffffff';
+    c.beginPath();
+    c.ellipse(0, 0, 20, 11, 0, 0, Math.PI * 2);
+    c.fill();
+    c.beginPath();
+    c.arc(fx * 16, -4, 9, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  }
   const night = game.darkness > 0.4;
   c.fillStyle = night ? '#ff3b30' : '#ffd76a';
   if (night) {
@@ -553,16 +578,19 @@ function drawLighting(c, game, view) {
   lc.fillStyle = `rgba(5, 9, 28, ${darkness})`;
   lc.fillRect(0, 0, view.w, view.h);
   lc.globalCompositeOperation = 'destination-out';
+  const zoom = game.zoom || 1;
   const punch = (wx, wy, r, strength) => {
-    const sx = wx - game.camera.x;
-    const sy = wy - game.camera.y;
-    if (sx < -r || sx > view.w + r || sy < -r || sy > view.h + r) return;
-    const g = lc.createRadialGradient(sx, sy, r * 0.1, sx, sy, r);
+    const s = toScreen(game, wx, wy);
+    const sx = s.x;
+    const sy = s.y;
+    const sr = r * zoom;
+    if (sx < -sr || sx > view.w + sr || sy < -sr || sy > view.h + sr) return;
+    const g = lc.createRadialGradient(sx, sy, sr * 0.1, sx, sy, sr);
     g.addColorStop(0, `rgba(255,255,255,${strength})`);
     g.addColorStop(1, 'rgba(255,255,255,0)');
     lc.fillStyle = g;
     lc.beginPath();
-    lc.arc(sx, sy, r, 0, Math.PI * 2);
+    lc.arc(sx, sy, sr, 0, Math.PI * 2);
     lc.fill();
   };
   punch(game.player.x, game.player.y, LIGHT_PLAYER_NIGHT, 0.75);
@@ -578,15 +606,17 @@ function drawLighting(c, game, view) {
   c.save();
   c.globalCompositeOperation = 'lighter';
   const warmGlow = (wx, wy, r, alpha) => {
-    const sx = wx - game.camera.x;
-    const sy = wy - game.camera.y;
-    if (sx < -r || sx > view.w + r || sy < -r || sy > view.h + r) return;
-    const g = c.createRadialGradient(sx, sy, 8, sx, sy, r);
+    const s = toScreen(game, wx, wy);
+    const sx = s.x;
+    const sy = s.y;
+    const sr = r * zoom;
+    if (sx < -sr || sx > view.w + sr || sy < -sr || sy > view.h + sr) return;
+    const g = c.createRadialGradient(sx, sy, 8, sx, sy, sr);
     g.addColorStop(0, `rgba(255, 150, 40, ${alpha})`);
     g.addColorStop(1, 'rgba(255, 150, 40, 0)');
     c.fillStyle = g;
     c.beginPath();
-    c.arc(sx, sy, r, 0, Math.PI * 2);
+    c.arc(sx, sy, sr, 0, Math.PI * 2);
     c.fill();
   };
   for (const s of game.structures) {
@@ -835,8 +865,9 @@ function drawHUD(c, game, view) {
   if (game.mode === 'playing') {
     const target = game.nearestTarget;
     if (target) {
-      const sx = target.x - game.camera.x;
-      const sy = target.y - game.camera.y - 44;
+      const s = toScreen(game, target.x, target.y - 44);
+      const sx = s.x;
+      const sy = s.y;
       c.save();
       c.font = `bold 13px ${FONT}`;
       c.textAlign = 'center';
@@ -882,13 +913,17 @@ function drawVignette(c, game, view) {
 }
 
 function drawFloatTexts(c, game) {
+  // Drawn inside the world transform, so these are world coordinates: the
+  // transform already applies the camera (and the cover zoom). An earlier
+  // version subtracted the camera a second time, which threw every pickup
+  // pop and hit number far up-left of the action.
   c.save();
   c.textAlign = 'center';
   c.font = `bold 14px ${FONT}`;
   for (const f of game.floatTexts) {
     c.globalAlpha = Math.min(1, f.life);
     c.fillStyle = f.color;
-    c.fillText(f.text, f.x - game.camera.x, f.y - game.camera.y - (1.1 - f.life) * 30);
+    c.fillText(f.text, f.x, f.y - (1.1 - f.life) * 30);
   }
   c.restore();
 }
@@ -918,8 +953,16 @@ export function renderFrame(game) {
   const time = game.time;
   c.clearRect(0, 0, view.w, view.h);
 
+  // The world is drawn through the camera, zoomed about the screen centre
+  // when game.zoom > 1 (the cover shot). The HUD below stays in screen
+  // space and is not zoomed.
+  const zoom = game.zoom || 1;
+  const cx = view.w / 2;
+  const cy = view.h / 2;
   c.save();
-  c.translate(-Math.round(game.camera.x), -Math.round(game.camera.y));
+  c.translate(cx, cy);
+  c.scale(zoom, zoom);
+  c.translate(-cx - Math.round(game.camera.x), -cy - Math.round(game.camera.y));
   c.drawImage(game.groundCanvas, 0, 0);
   c.strokeStyle = 'rgba(207, 238, 240, 0.5)';
   c.lineWidth = 2;
@@ -936,6 +979,28 @@ export function renderFrame(game) {
     c.beginPath();
     c.ellipse(cloud.x, cloud.y, cloud.rx, cloud.ry, 0, 0, Math.PI * 2);
     c.fill();
+  }
+
+  // At dusk the low sun throws long shadows east: one stretched shadow per
+  // tall thing, drawn under the sprites so dusk reads as a different hour.
+  if (game.phase === 'dusk') {
+    c.save();
+    c.fillStyle = 'rgba(35, 12, 55, 0.20)';
+    const longShadow = (x, y, h) => {
+      c.beginPath();
+      c.ellipse(x + h * 0.85, y + 8, h * 0.9, 6.5, 0, 0, Math.PI * 2);
+      c.fill();
+    };
+    for (const r of game.world.resources) {
+      if (r.hits <= 0 && r.kind !== 'bush') continue;
+      if (r.kind === 'tree') longShadow(r.x, r.y, 56);
+      else if (r.kind === 'rock') longShadow(r.x, r.y, 22);
+    }
+    for (const s of game.structures) longShadow(s.x, s.y, s.type === 'shelter' ? 34 : 26);
+    for (const w of game.wolves) if (w.fade > 0) longShadow(w.x, w.y, 18);
+    longShadow(game.player.x, game.player.y, 30);
+    if (game.boat) longShadow(game.boat.x, game.boat.y, 44);
+    c.restore();
   }
 
   const drawables = [];
@@ -980,10 +1045,37 @@ export function renderFrame(game) {
 
   if (game.darkness > 0.01 || game.boat) drawLighting(c, game, view);
 
-  // Dusk gets a warm sunset wash so it reads as a different hour from day.
+  // Dusk gets a strong amber-to-purple sunset gradient, so it reads as a
+  // different hour from day instead of a slightly warmer day.
   if (game.phase === 'dusk') {
-    c.fillStyle = 'rgba(255, 110, 40, 0.10)';
+    const g = c.createLinearGradient(0, 0, 0, view.h);
+    g.addColorStop(0, 'rgba(88, 40, 120, 0.30)');
+    g.addColorStop(0.55, 'rgba(190, 70, 70, 0.16)');
+    g.addColorStop(1, 'rgba(255, 130, 40, 0.24)');
+    c.fillStyle = g;
     c.fillRect(0, 0, view.w, view.h);
+  }
+
+  // Early morning gets a cool pink-blue haze with a light mist, so dawn
+  // reads as a different hour from midday.
+  if (game.phase === 'day' && game.clock < 30) {
+    const g = c.createLinearGradient(0, 0, 0, view.h);
+    g.addColorStop(0, 'rgba(150, 130, 205, 0.27)');
+    g.addColorStop(0.6, 'rgba(255, 180, 200, 0.14)');
+    g.addColorStop(1, 'rgba(255, 200, 210, 0.08)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, view.w, view.h);
+    c.save();
+    for (let i = 0; i < 3; i++) {
+      const my = view.h * (0.55 + i * 0.14);
+      const mx = view.w * (0.3 + i * 0.2);
+      const mg = c.createRadialGradient(mx, my, 10, mx, my, 320);
+      mg.addColorStop(0, 'rgba(235, 225, 245, 0.14)');
+      mg.addColorStop(1, 'rgba(235, 225, 245, 0)');
+      c.fillStyle = mg;
+      c.fillRect(0, my - 60, view.w, 120);
+    }
+    c.restore();
   }
 
   if (game.weather.rain > 0) {
@@ -1004,8 +1096,9 @@ export function renderFrame(game) {
     for (const f of game.fireflies) {
       const a = 0.3 + Math.sin(time * 2 + f.phase) * 0.3;
       c.fillStyle = `rgba(190, 255, 130, ${a})`;
+      const s = toScreen(game, f.x + Math.sin(time * 0.7 + f.phase) * 14, f.y + Math.cos(time * 0.5 + f.phase) * 10);
       c.beginPath();
-      c.arc(f.x - game.camera.x + Math.sin(time * 0.7 + f.phase) * 14, f.y - game.camera.y + Math.cos(time * 0.5 + f.phase) * 10, 2, 0, Math.PI * 2);
+      c.arc(s.x, s.y, 2, 0, Math.PI * 2);
       c.fill();
     }
     c.restore();

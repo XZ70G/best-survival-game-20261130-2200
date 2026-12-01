@@ -45,6 +45,7 @@ const game = {
   phaseLabel: 'Morning',
   darkness: 0,
   frozen: false,
+  zoom: 1,
   time: 0,
   camera: { x: 0, y: 0 },
   weather: { rain: 0, rainTarget: 0, rainTimer: 26, drops: [], clouds: [] },
@@ -117,6 +118,7 @@ function initGame(seed) {
   game.phaseLabel = 'Morning';
   game.darkness = 0;
   game.frozen = false;
+  game.zoom = 1;
   game.nightSpawned = false;
   game.boatSpawned = false;
   game.weather = { rain: 0, rainTarget: 0, rainTimer: 26, drops: [], clouds: [] };
@@ -279,17 +281,28 @@ function update(dt) {
   game.score.total = game.day * 100 + game.score.gathered * 5 + game.score.built * 40 + game.score.wolvesDriven * 25;
   game.goal = computeGoal();
 
-  const tx = game.player.x - game.view.w / 2;
-  const ty = game.player.y - game.view.h / 2;
-  game.camera.x = clamp(tx, 0, WORLD_WIDTH - game.view.w);
-  game.camera.y = clamp(ty, 0, WORLD_HEIGHT - game.view.h);
-  if (game.view.w >= WORLD_WIDTH) game.camera.x = (WORLD_WIDTH - game.view.w) / 2;
-  if (game.view.h >= WORLD_HEIGHT) game.camera.y = (WORLD_HEIGHT - game.view.h) / 2;
+  // With a zoomed camera the visible world is smaller, so the clamp uses
+  // the zoomed view size; at zoom 1 this is the old behaviour exactly.
+  const zoom = game.zoom || 1;
+  const ew = game.view.w / zoom;
+  const eh = game.view.h / zoom;
+  const tx = game.player.x - ew / 2;
+  const ty = game.player.y - eh / 2;
+  game.camera.x = clamp(tx, 0, WORLD_WIDTH - ew);
+  game.camera.y = clamp(ty, 0, WORLD_HEIGHT - eh);
+  if (ew >= WORLD_WIDTH) game.camera.x = (WORLD_WIDTH - ew) / 2;
+  if (eh >= WORLD_HEIGHT) game.camera.y = (WORLD_HEIGHT - eh) / 2;
 
-  for (const f of game.floatTexts) f.life -= dt;
-  game.floatTexts = game.floatTexts.filter((f) => f.life > 0);
-  for (const t of game.toasts) t.life -= dt;
-  game.toasts = game.toasts.filter((t) => t.life > 0);
+  // A staged shot freezes the clock, but its floating numbers and toasts
+  // are the moment itself: hold them for the camera instead of letting
+  // them decay before the screenshot. Live play is never frozen, so the
+  // live game is unchanged.
+  if (!game.frozen) {
+    for (const f of game.floatTexts) f.life -= dt;
+    game.floatTexts = game.floatTexts.filter((f) => f.life > 0);
+    for (const t of game.toasts) t.life -= dt;
+    game.toasts = game.toasts.filter((t) => t.life > 0);
+  }
 }
 
 let last = performance.now();
